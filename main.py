@@ -1,126 +1,140 @@
-"""3 a.m. at the convenience store. The cat has worked here for years.
+"""One image: a cat working the night shift at a convenience store.
 
-One square 1024x1024 PNG, pure stdlib: a small cat cashier behind the
-counter, paw on the scanner, shelves of snacks behind, clock at three.
+1024x1024 PNG, stdlib only. Scene: shelves of snacks, a counter with a
+scanner, a wall clock stuck at three, and the cashier — a cat, paw on
+the scanner, radiating zero enthusiasm.
 """
 import os
 import struct
 import zlib
 
-S = 1024
-WALL = (38, 48, 78)
-SHELF = (24, 30, 52)
-COUNTER = (120, 74, 44)
-COUNTER_TOP = (168, 108, 66)
-CAT = (240, 160, 84)
-CAT_DARK = (214, 128, 58)
-CREAM = (252, 238, 214)
-UNIFORM = (44, 120, 170)
-EYE = (30, 26, 24)
-PINK = (240, 140, 150)
-SNACKS = [(232, 84, 84), (250, 205, 80), (110, 200, 140),
-          (120, 180, 240), (240, 150, 200), (250, 160, 90)]
+SIZE = 1024
 
 
-class Img:
-    def __init__(self):
-        self.px = bytearray(bytes(WALL) * S * S)
+class Canvas:
+    def __init__(self, w, h, bg):
+        self.w, self.h = w, h
+        self.px = bytearray(bg * (w * h))
 
-    def rect(self, x0, y0, x1, y1, rgb):
-        row = bytes(rgb) * (x1 - x0)
-        for y in range(max(0, y0), min(S, y1)):
-            i = (y * S + max(0, x0)) * 3
-            self.px[i:i + len(row)] = row
+    def rect(self, x, y, w, h, color):
+        r, g, b = color
+        for row in range(max(0, y), min(self.h, y + h)):
+            base = (row * self.w + max(0, x)) * 3
+            for _ in range(min(self.w, x + w) - max(0, x)):
+                self.px[base:base + 3] = bytes((r, g, b))
+                base += 3
 
-    def disc(self, cx, cy, r, rgb):
-        for y in range(cy - r, cy + r):
-            dx = int((r * r - (y - cy) ** 2) ** 0.5) if abs(y - cy) < r else 0
-            self.rect(cx - dx, y, cx + dx, y + 1, rgb)
+    def disc(self, cx, cy, radius, color):
+        r2 = radius * radius
+        for y in range(cy - radius, cy + radius + 1):
+            span = int((r2 - (y - cy) ** 2) ** 0.5)
+            self.rect(cx - span, y, 2 * span + 1, 1, color)
 
-    def tri(self, ax, ay, bx, by, cx, cy, rgb):
-        for y in range(min(ay, by, cy), max(ay, by, cy)):
-            xs = []
-            for (x1, y1, x2, y2) in ((ax, ay, bx, by), (bx, by, cx, cy), (cx, cy, ax, ay)):
-                if y1 != y2 and min(y1, y2) <= y < max(y1, y2):
-                    xs.append(int(x1 + (x2 - x1) * (y - y1) / (y2 - y1)))
-            if len(xs) >= 2:
-                self.rect(min(xs), y, max(xs), y + 1, rgb)
+    def triangle(self, cx, top, half_width, height, color):
+        for i in range(height):
+            span = int(half_width * i / height)
+            self.rect(cx - span, top + i, 2 * span + 1, 1, color)
 
-    def png(self, path):
-        raw = b"".join(b"\x00" + bytes(self.px[y * S * 3:(y + 1) * S * 3])
-                       for y in range(S))
+    def png_bytes(self):
+        raw = b"".join(
+            b"\x00" + bytes(self.px[y * self.w * 3:(y + 1) * self.w * 3])
+            for y in range(self.h)
+        )
 
-        def chunk(tag, data):
-            return (struct.pack(">I", len(data)) + tag + data
-                    + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF))
+        def chunk(kind, data):
+            return (struct.pack(">I", len(data)) + kind + data
+                    + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF))
 
-        with open(path, "wb") as fh:
-            fh.write(b"\x89PNG\r\n\x1a\n")
-            fh.write(chunk(b"IHDR", struct.pack(">IIBBBBB", S, S, 8, 2, 0, 0, 0)))
-            fh.write(chunk(b"IDAT", zlib.compress(raw, 9)))
-            fh.write(chunk(b"IEND", b""))
+        ihdr = struct.pack(">IIBBBBB", self.w, self.h, 8, 2, 0, 0, 0)
+        return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr)
+                + chunk(b"IDAT", zlib.compress(raw, 6)) + chunk(b"IEND", b""))
 
 
-def scene() -> Img:
-    im = Img()
-    # Snack shelves behind the till.
-    for shelf_y in (120, 300, 480):
-        im.rect(40, shelf_y + 130, 984, shelf_y + 146, SHELF)
-        for i in range(11):
-            x = 60 + i * 84
-            im.rect(x, shelf_y + 30, x + 58, shelf_y + 130, SNACKS[(i + shelf_y // 60) % 6])
-            im.rect(x + 8, shelf_y + 52, x + 50, shelf_y + 76, CREAM)
-    # Wall clock reading three.
-    im.disc(880, 110, 62, CREAM)
-    im.disc(880, 110, 54, (250, 250, 246))
-    im.rect(876, 66, 884, 112, EYE)
-    im.rect(880, 106, 922, 114, EYE)
-    # The cat: body in uniform, head, ears, unimpressed eyes.
-    im.rect(372, 560, 652, 800, UNIFORM)
-    im.rect(372, 560, 652, 596, (36, 98, 142))
-    im.rect(560, 620, 636, 664, CREAM)          # name tag
-    im.rect(572, 636, 624, 646, EYE)
-    im.tri(392, 420, 430, 268, 500, 386, CAT)    # left ear
-    im.tri(632, 420, 594, 268, 524, 386, CAT)    # right ear
-    im.tri(412, 396, 436, 312, 478, 378, PINK)
-    im.tri(612, 396, 588, 312, 546, 378, PINK)
-    im.disc(512, 470, 138, CAT)
-    im.disc(512, 512, 74, CREAM)                # muzzle
-    im.disc(456, 452, 17, EYE)
-    im.disc(568, 452, 17, EYE)
-    im.rect(430, 420, 482, 434, CAT_DARK)       # heavy lids: night shift
-    im.rect(542, 420, 594, 434, CAT_DARK)
-    im.tri(494, 496, 530, 496, 512, 520, PINK)  # nose
-    im.rect(512, 520, 516, 540, EYE)
-    for dy in (-16, 0, 16):                     # whiskers
-        im.rect(360, 500 + dy, 452, 504 + dy, CREAM)
-        im.rect(572, 500 + dy, 664, 504 + dy, CREAM)
-    # Counter, till, scanner with a paw resting on it.
-    im.rect(0, 760, S, S, COUNTER)
-    im.rect(0, 740, S, 782, COUNTER_TOP)
-    for i, c in enumerate(SNACKS):              # promo stripes on the counter front
-        im.rect(60 + i * 156, 830, 180 + i * 156, 950, c)
-        im.rect(84 + i * 156, 872, 156 + i * 156, 908, CREAM)
-    im.rect(120, 600, 330, 742, (52, 56, 68))   # till
-    im.rect(146, 560, 304, 606, (140, 220, 190))
-    im.rect(160, 574, 250, 586, EYE)
-    im.rect(690, 668, 900, 742, (52, 56, 68))   # scanner bed
-    im.rect(716, 640, 874, 672, (230, 70, 70))  # scanner glow
-    im.disc(795, 646, 52, CAT)                  # paw on the scanner
-    im.disc(760, 612, 20, CREAM)
-    im.disc(795, 600, 20, CREAM)
-    im.disc(830, 612, 20, CREAM)
-    im.rect(660, 700, 716, 742, SNACKS[1])      # one unpaid snack bar
-    im.disc(240, 706, 30, (250, 250, 246))      # coffee: shift fuel
-    im.rect(232, 668, 248, 700, (250, 250, 246))
-    return im
+WALL = (24, 32, 54)
+SHELF = (58, 74, 102)
+COUNTER = (96, 64, 40)
+COUNTER_TOP = (140, 98, 58)
+CAT = (232, 148, 64)
+CAT_DARK = (196, 112, 40)
+CREAM = (250, 240, 220)
+INK = (18, 18, 24)
+RED = (214, 64, 64)
+SNACKS = [(214, 64, 64), (240, 190, 60), (80, 190, 120), (90, 150, 230), (200, 110, 200)]
+
+
+def draw_shelves(c):
+    for shelf_y in (150, 300, 450):
+        c.rect(60, shelf_y + 96, 904, 16, SHELF)
+        for i in range(12):
+            x = 80 + i * 74
+            c.rect(x, shelf_y, 54, 96, SNACKS[(i + shelf_y // 150) % len(SNACKS)])
+            c.rect(x + 8, shelf_y + 14, 38, 22, CREAM)
+
+
+def draw_clock(c):
+    c.disc(880, 110, 62, CREAM)
+    c.disc(880, 110, 54, (255, 255, 255))
+    c.rect(876, 66, 8, 48, INK)          # minute hand up: :00
+    c.rect(880, 106, 40, 8, INK)         # hour hand right: 3
+    c.disc(880, 110, 7, RED)
+
+
+def draw_cat(c):
+    # Body behind the counter, head above it.
+    c.rect(392, 620, 240, 220, CAT)
+    c.disc(512, 560, 130, CAT)
+    c.triangle(430, 400, 52, 90, CAT)    # ears
+    c.triangle(594, 400, 52, 90, CAT)
+    c.triangle(430, 428, 28, 52, (244, 170, 170))
+    c.triangle(594, 428, 28, 52, (244, 170, 170))
+    for stripe_x in (452, 500, 548):     # forehead stripes
+        c.rect(stripe_x, 452, 14, 44, CAT_DARK)
+    # Half-closed eyes: the night shift look.
+    c.rect(442, 548, 52, 10, INK)
+    c.rect(530, 548, 52, 10, INK)
+    c.triangle(512, 586, 14, 16, (220, 110, 130))  # nose
+    c.rect(488, 622, 48, 6, INK)         # flat mouth, wider: more done with this
+    for side in (-1, 1):                 # whiskers
+        for dy in (-14, 0, 14):
+            x0 = 512 + side * 70
+            c.rect(min(x0, x0 + side * 90), 596 + dy, 90, 4, CREAM)
+    # Apron + name tag.
+    c.rect(452, 660, 120, 180, (40, 110, 160))
+    c.rect(540, 690, 44, 26, CREAM)
+
+
+def draw_counter(c):
+    c.rect(120, 800, 784, 224, COUNTER)
+    c.rect(100, 772, 824, 36, COUNTER_TOP)
+    # Scanner with red beam, paw resting on it.
+    c.rect(640, 700, 150, 76, (40, 44, 56))
+    c.rect(656, 716, 118, 14, RED)
+    c.disc(715, 706, 34, CAT)
+    for toe in range(3):
+        c.rect(692 + toe * 20, 668, 10, 22, CAT_DARK)
+    # A lone snack bag waiting to be scanned.
+    c.rect(250, 676, 84, 100, SNACKS[1])
+    c.rect(262, 694, 60, 30, CREAM)
+    # Register screen.
+    c.rect(150, 560, 150, 110, (30, 34, 46))
+    c.rect(164, 574, 122, 64, (120, 230, 170))
+    c.rect(204, 670, 70, 104, (30, 34, 46))
+
+
+def render() -> bytes:
+    c = Canvas(SIZE, SIZE, WALL)
+    draw_shelves(c)
+    draw_clock(c)
+    draw_cat(c)
+    draw_counter(c)
+    return c.png_bytes()
 
 
 def main() -> None:
-    out = os.environ.get("MAKEFUN_OUTPUT_DIR") or os.environ.get("OUTPUT_DIR") or "."
-    os.makedirs(out, exist_ok=True)
-    scene().png(os.path.join(out, "entry.png"))
-    print("entry.png 1024x1024: cat cashier, paw on scanner, 3 a.m.")
+    folder = os.getenv("MAKEFUN_OUTPUT_DIR") or os.getenv("OUTPUT_DIR") or "/output"
+    os.makedirs(folder, exist_ok=True)
+    with open(os.path.join(folder, "entry.png"), "wb") as fh:
+        fh.write(render())
 
 
 if __name__ == "__main__":
